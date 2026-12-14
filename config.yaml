@@ -263,6 +263,33 @@ items:
   - {name: サンダー スクランブル, keyword: サンダー 乱戦 スクランブル}
   - {name: ルカリオ スクランブル, keyword: ルカリオ 乱戦 スクランブル}
 
+  # ---- 寶可夢電話卡 テレカ（2026-12-14 加入，清單來源 Elite Fourum）----
+  # 廣泛搜尋只通知對得到 cards.yaml phonecard-* 的刊登（標題要有テレカ等字，用過打孔的不算）
+  - {name: ポケモン テレカ 全般, keyword: ポケモン テレカ, only_matched: true}
+  - {name: ポケモン テレホンカード 全般, keyword: ポケモン テレホンカード, only_matched: true}
+  - {name: ポケモン テレフォンカード 全般, keyword: ポケモン テレフォンカード, only_matched: true}
+  - {name: ポケットモンスター テレカ 全般, keyword: ポケットモンスター テレカ, only_matched: true}
+  - {name: ポケットモンスター テレホンカード 全般, keyword: ポケットモンスター テレホンカード, only_matched: true}
+  - {name: ルギア爆誕 テレカ, keyword: ルギア爆誕 テレカ, only_matched: true}
+  # 稀有／高價的單獨搜尋（全部通知，對得到卡種就附 EV）
+  - {name: PiPiPiアドベンチャー テレカ, keyword: PiPiPi ポケモン}
+  - {name: コロコロ ポケモン テレカ, keyword: コロコロ ポケモン テレカ}
+  - {name: ロクヨンドリーム テレカ, keyword: ロクヨンドリーム テレカ}
+  - {name: 小学館プロダクション ピカチュウ テレカ, keyword: 小学館プロダクション ピカチュウ テレカ}
+  - {name: 真斗 ポケモン テレカ, keyword: 真斗 ポケモン テレカ}
+  - {name: ポケモンスタジアム金銀 テレカ, keyword: ポケモンスタジアム 金銀 テレカ}
+  - {name: ポケモンセンター 10000000 テレカ, keyword: ポケモンセンター 10,000,000 テレカ}
+  - {name: ポケモンセンター グランドオープン テレカ, keyword: ポケモンセンター グランドオープン テレカ}
+  - {name: ポケモンセンター 3周年 テレカ, keyword: ポケモンセンター 3周年 テレカ}
+  - {name: ポケモン クリスマス テレカ, keyword: ポケモン クリスマス テレカ}
+  - {name: ポケモン 当選 テレカ, keyword: ポケモン 当選 テレカ}
+  - {name: ミュウツーの逆襲 テレカ, keyword: ミュウツーの逆襲 テレカ, only_matched: true}   # ミュウツー 暫停中，自動略過
+  # 查不到成交、沒有價格資料的（只通知，不附 EV）
+  - {name: 伝説の鳥 フリーザー サンダー ファイヤー テレカ 1996, keyword: ポケモン フリーザー テレカ}
+  - {name: てれびくん ポケモン テレカ, keyword: てれびくん ポケモン テレカ}
+  - {name: ポケモン シャイニーコンサート テレカ, keyword: ポケモン コンサート テレカ}
+  - {name: カイリュー ピカチュウ テレカ, keyword: カイリュー ピカチュウ テレカ}
+
   # ---- 2011~2020 促銷卡（BW-P／XY-P／SM-P／S-P 初期，2026-10-25 加入）----
   - {name: BW-P プロモ 全般, keyword: BW-P ポケモンカード, only_matched: true}
   - {name: XY-P プロモ 全般, keyword: XY-P ポケモンカード, only_matched: true}

@@ -55,6 +55,9 @@ def card_profile(cfg: dict, key: str) -> dict:
 
 
 NOT_SINGLE_RAW = re.compile(r"まとめ|セット|\d+\s*枚|オリパ|PSA\s*\d|BGS|CGC|ARS|鑑定済|鑑定品", re.IGNORECASE)
+# 電話卡（テレカ）：標題像電話卡時只比對 phonecard: true 的卡種，反之亦然
+# （避免「ANAポケモンジェット テレカ ピカチュウ」被當成旧裏 ANA そらとぶピカチュウ 評估）
+PHONECARD_RE = re.compile(r"テレカ|テレホンカード|テレフォンカード|PHONE\s*CARD|\d+\s*度数", re.IGNORECASE)
 
 
 def pick_card(cfg: dict, spec, title: str) -> str | None:
@@ -68,8 +71,12 @@ def pick_card(cfg: dict, spec, title: str) -> str | None:
     norm = unicodedata.normalize("NFKC", title or "")
     if NOT_SINGLE_RAW.search(norm):  # 多張一起賣或已鑑定的卡，不適用裸卡鑑定評估
         return None
+    phone = bool(PHONECARD_RE.search(norm))
     for key in spec:
-        pattern = card_profile(cfg, key).get("match")
+        profile = card_profile(cfg, key)
+        if bool(profile.get("phonecard")) != phone:
+            continue
+        pattern = profile.get("match")
         if pattern and re.search(pattern, norm, re.IGNORECASE):
             return key
     return None
