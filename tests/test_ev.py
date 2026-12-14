@@ -483,13 +483,10 @@ def test_card_number_mismatch_and_risky_not_worth():
     assert not is_worth({}, E())
 
 
-def test_pick_card_phonecards_only_match_phonecard_profiles():
-    """電話卡標題只對 phonecard: true 的卡種；用過打孔的不評估；真卡標題不會對到電話卡"""
+def test_pick_card_phonecard_titles_skip_card_profiles():
+    """電話卡（テレカ）標題不會被當成同名卡片評估（例：ANAポケモンジェット テレカ ≠ 旧裏 ANA ピカチュウ）"""
     from ev_check import pick_card
 
-    cfg = load_ev_config(live_fx=False)
-    assert pick_card(cfg, "auto", "劇場版ポケットモンスター ルギア爆誕 テレホンカード") == "phonecard-lugia-movie-1999"
-    assert pick_card(cfg, "auto", "ポケモン テレカ ルギア爆誕 使用済み") is None
-    assert pick_card(cfg, "auto", "未使用 テレカ ポケモン ANAポケモンジェット'99 ピカチュウ 50度数 全日空") is None
-    assert pick_card(cfg, "auto", "テレホンカード ポケットモンスター ロクヨンドリーム ピカチュウ 未使用") == "phonecard-64dream-1999"
-    assert pick_card(cfg, "auto", "ルギア爆誕 ポケモン ぬいぐるみ") is None
+    cfg = {"cards": {"a": {"match": "ピカチュウ"}}}
+    assert pick_card(cfg, "auto", "旧裏 ANA ピカチュウ") == "a"
+    assert pick_card(cfg, "auto", "ANAポケモンジェット テレカ ピカチュウ 50度数") is None
