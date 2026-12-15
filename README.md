@@ -2,6 +2,11 @@
 
 Mercari 新上架監控（GitHub Actions → Telegram），加上裸卡買來送 PSA 鑑定的期望值評估。
 
+同一份品項清單也會搜 Yahoo!フリマ（舊 PayPayフリマ；海外版叫 JDirectItems Fleamarket，`paypay.py` 走網站自己的 JSON API，價格是日圓）。
+通知開頭標【Yahoo!フリマ／JDirectItems】；因為它的搜尋會用語意擴大結果、也不是嚴格照時間排，
+只通知 3 天內上架的刊登、同一件跨品項只通知一次，對不到 cards.yaml 的刊登標題還要含全部關鍵字。
+`config.yaml` 的 `defaults.sources` 可以關掉任一平台。
+
 ## 鑑定期望值（EV）評估
 
 品項在 `config.yaml` 加上 `card: <cards.yaml 的卡種>`，新刊登通知就會附上判斷：

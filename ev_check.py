@@ -340,7 +340,7 @@ def watched_by(title: str) -> list[str]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Mercari 裸卡鑑定期望值評估")
-    ap.add_argument("url", nargs="?", help="Mercari 商品網址或編號（會用 Playwright 開頁面）")
+    ap.add_argument("url", nargs="?", help="Mercari 或 Yahoo!フリマ（JDirectItems）商品網址或編號")
     ap.add_argument("--card", help="cards.yaml 裡的卡種 key；不給就依標題卡號自動挑")
     ap.add_argument("--listing", help="改用 JSON 檔提供刊登資料（title/price/condition/description）")
     ap.add_argument("--price", type=float, help="覆寫買入價（日圓）")
@@ -361,6 +361,14 @@ def main(argv=None) -> int:
     photos = [Path(p).read_bytes() for p in args.photos]
     if args.listing:
         listing = json.loads(Path(args.listing).read_text(encoding="utf-8"))
+    elif args.url and __import__("paypay").is_paypay(args.url):  # Yahoo!フリマ（JDirectItems Fleamarket）走 JSON API
+        from listing import download_photos
+        from paypay import fetch_listing as fetch_paypay
+
+        listing = fetch_paypay(args.url)
+        args.url = listing["url"]
+        if not photos:
+            photos = download_photos(listing["photos"])
     elif args.url:
         from playwright.sync_api import sync_playwright
 

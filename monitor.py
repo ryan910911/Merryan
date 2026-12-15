@@ -1,5 +1,5 @@
 
-"""Mercari 新上架監控 -> Telegram 通知
+"""Mercari ＋ Yahoo!フリマ（JDirectItems Fleamarket）新上架監控 -> Telegram 通知
 
 流程：每個品項用「最新上架」排序搜尋 -> 與 seen.json 比對 -> 新商品推送。
 第一次看到某品項時只記錄、不通知，避免一次洗版。
@@ -11,6 +11,7 @@ import os
 import random
 import re
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -165,7 +166,14 @@ def ev_message(ctx, ev_cfg: dict, item: dict, card_key: str, r: dict, fallback: 
 
     page = ctx.new_page()
     try:
-        listing = fetch_listing(page, r["id"])
+        if r.get("source") == "paypay":
+            import paypay
+
+            listing = paypay.fetch_listing(r["id"])
+            if listing.get("status") not in (None, "OPEN"):  # 搜尋後到評估前就賣掉了
+                return None, False, None, []
+        else:
+            listing = fetch_listing(page, r["id"])
         listing["price"] = listing.get("price") or int(re.sub(r"\D", "", r["price"]) or 0) or None
         photos = download_photos(listing["photos"])
         # 卡種有 sold_keyword 就用它查成交（品項是「ADV-P」這類廣泛搜尋時，直接用品項關鍵字會撈不到這張卡）
@@ -199,21 +207,99 @@ def ev_message(ctx, ev_cfg: dict, item: dict, card_key: str, r: dict, fallback: 
         page.close()
 
 
+PAYPAY_SUFFIX = "@Yahoo!フリマ"
+PAYPAY_TAG = "【Yahoo!フリマ／JDirectItems】"
+PAYPAY_RECENT_DAYS = 3  # Yahoo!フリマ 搜尋不是嚴格照時間排，只通知幾天內上架的
+EV_COUNT = [0]
+PAYPAY_KNOWN: set[str] = set()  # main() 開頭從 seen.json 所有 Yahoo!フリマ 品項載入
+
+
+def keyword_in_title(keyword: str, title: str) -> bool:
+    norm = lambda t: unicodedata.normalize("NFKC", t).lower()
+    t = norm(title)
+    return all(w in t for w in norm(keyword).split())
+
+
+def handle_results(ctx, key: str, name: str, item: dict, results: list[dict], seen: dict, ev_cfg, pick_card,
+                   defaults: dict, exclude: list[str], jpy_twd: float, tag: str) -> int:
+    """比對 seen、過濾、做 EV 評估並通知；回傳通知件數。key 是 seen.json 的鍵，name 是顯示用品項名"""
+    skip_auctions = SKIP_AUCTIONS[0]
+    first_time = key not in seen
+    known = set(seen.get(key, []))
+    is_pp = key.endswith(PAYPAY_SUFFIX)
+    if is_pp:
+        # Yahoo!フリマ 搜尋會用語意（向量）擴大結果，同一件常被好幾個品項搜到：跨品項只通知一次
+        known |= PAYPAY_KNOWN
+        PAYPAY_KNOWN.update(r["id"] for r in results)
+    fresh = [r for r in results if r["id"] not in known]
+    shown = 0
+    if not first_time:
+        for r in fresh:
+            if any(w in r["title"].lower() for w in exclude):
+                continue
+            if RESERVED_RE.search(r["title"]):
+                continue
+            if r.get("auction") and skip_auctions:  # 2026-11-15 ryan：拍賣起標價都很好看，先全部排除
+                continue
+            if r.get("source") == "paypay":
+                import paypay
+
+                if not paypay.is_recent(r.get("open_time"), PAYPAY_RECENT_DAYS):
+                    continue
+            if shown >= MAX_NOTIFY_PER_ITEM:
+                break
+            yen = parse_price(r["price"])
+            twd = f"（約台幣 {yen * jpy_twd:,.0f} 元）" if yen and jpy_twd else ""
+            msg = f"🆕 {tag}{name}\n{r['title']}\n{r['price']}{twd}\n{r['url']}"
+            png, album = None, []
+            card_key = pick_card(ev_cfg, item.get("card", defaults.get("card")), r["title"]) if ev_cfg else None
+            if item.get("only_matched") and not card_key:  # 廣泛搜尋：對不到 cards.yaml 的卡就不通知
+                continue
+            if is_pp and not card_key and not keyword_in_title(item["keyword"], r["title"]):
+                continue  # Yahoo!フリマ 語意搜尋帶進來、標題沒有關鍵字又對不到卡的雜訊
+            if card_key and EV_COUNT[0] < MAX_EV_PER_RUN:
+                EV_COUNT[0] += 1
+                msg, worth, png, album = ev_message(ctx, ev_cfg, item, card_key, r, msg)
+                if msg is None:
+                    print(f"[{name}] {r['id']} 是拍賣或已售出，略過")
+                    continue
+                if tag:
+                    msg = f"{tag}\n{msg}"
+                if not worth and item.get("ev_notify", defaults.get("ev_notify")) == "worth_only":
+                    print(f"[{name}] {r['id']} EV 不划算，略過通知")
+                    continue
+            if png:
+                notify_photo(png, msg)
+            else:
+                notify(msg)
+            notify_album(album, f"偵測到瑕疵的照片（紅圈＝白點／白邊，線框＝刮痕或疑似摺痕）\n{r['url']}")
+            shown += 1
+
+    merged = [r["id"] for r in results] + [i for i in seen.get(key, []) if i not in {r["id"] for r in results}]
+    seen[key] = merged[:MAX_SEEN_PER_ITEM]
+    return shown
+
+
 def main() -> None:
     cfg = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))
     defaults = cfg["defaults"]
     exclude = [w.lower() for w in defaults.get("exclude_words", [])]
     paused = [w for w in (defaults.get("paused_pokemon") or []) if w]
     exclude += [w.lower() for w in paused]  # 暫停的寶可夢：廣泛搜尋抓到也不通知
-    skip_auctions = defaults.get("skip_auctions", True)
-    SKIP_AUCTIONS[0] = skip_auctions
+    SKIP_AUCTIONS[0] = defaults.get("skip_auctions", True)
+    # 要搜哪些平台：mercari、paypay（Yahoo!フリマ = JDirectItems Fleamarket）
+    sources = defaults.get("sources") or ["mercari"]
     seen: dict[str, list[str]] = (
         json.loads(SEEN_PATH.read_text(encoding="utf-8")) if SEEN_PATH.exists() else {}
     )
 
+    for k, ids in seen.items():
+        if k.endswith(PAYPAY_SUFFIX):
+            PAYPAY_KNOWN.update(ids)
     total_results = 0
+    paypay_total = 0
+    paypay_errors = 0
     new_count = 0
-    ev_count = 0
     ev_cfg = None
     pick_card = None
     if defaults.get("card") or any(item.get("card") for item in cfg["items"]):
@@ -255,63 +341,42 @@ def main() -> None:
                 break
             done += 1
             key = item["name"]
-            try:
-                results = scrape(page, build_url(item, defaults))
-            except Exception as e:  # 單一品項失敗不影響其他
-                print(f"[{key}] 抓取失敗: {e}")
-                continue
-            total_results += len(results)
-            print(f"[{key}] 抓到 {len(results)} 件")
+            if "mercari" in sources:
+                try:
+                    results = scrape(page, build_url(item, defaults))
+                except Exception as e:  # 單一品項失敗不影響其他
+                    print(f"[{key}] 抓取失敗: {e}")
+                    results = None
+                if results is not None:
+                    total_results += len(results)
+                    print(f"[{key}] 抓到 {len(results)} 件")
+                    new_count += handle_results(ctx, key, key, item, results, seen, ev_cfg, pick_card, defaults, exclude, jpy_twd, "")
 
-            first_time = key not in seen
-            known = set(seen.get(key, []))
-            fresh = [r for r in results if r["id"] not in known]
+            if "paypay" in sources:  # 同一個品項也搜 Yahoo!フリマ（JDirectItems Fleamarket），seen 分開記
+                pkey = f"{key} {PAYPAY_SUFFIX}"
+                try:
+                    import paypay
 
-            if not first_time:
-                shown = 0
-                for r in fresh:
-                    if any(w in r["title"].lower() for w in exclude):
-                        continue
-                    if RESERVED_RE.search(r["title"]):
-                        continue
-                    if r.get("auction") and skip_auctions:  # 2026-11-15 ryan：拍賣起標價都很好看，先全部排除
-                        continue
-                    if shown >= MAX_NOTIFY_PER_ITEM:
-                        break
-                    yen = parse_price(r["price"])
-                    twd = f"（約台幣 {yen * jpy_twd:,.0f} 元）" if yen and jpy_twd else ""
-                    msg = f"🆕 {key}\n{r['title']}\n{r['price']}{twd}\n{r['url']}"
-                    png, album = None, []
-                    card_key = pick_card(ev_cfg, item.get("card", defaults.get("card")), r["title"]) if ev_cfg else None
-                    if item.get("only_matched") and not card_key:  # 廣泛搜尋：對不到 cards.yaml 的卡就不通知
-                        continue
-                    if card_key and ev_count < MAX_EV_PER_RUN:
-                        ev_count += 1
-                        msg, worth, png, album = ev_message(ctx, ev_cfg, item, card_key, r, msg)
-                        if msg is None:
-                            print(f"[{key}] {r['id']} 是拍賣，略過")
-                            continue
-                        if not worth and item.get("ev_notify", defaults.get("ev_notify")) == "worth_only":
-                            print(f"[{key}] {r['id']} EV 不划算，略過通知")
-                            continue
-                    if png:
-                        notify_photo(png, msg)
-                    else:
-                        notify(msg)
-                    notify_album(album, f"偵測到瑕疵的照片（紅圈＝白點／白邊，線框＝刮痕或疑似摺痕）\n{r['url']}")
-                    shown += 1
-                    new_count += 1
+                    conditions = item.get("conditions", defaults["conditions"])
+                    pres = paypay.search(item["keyword"], item.get("max_price", defaults.get("max_price")), conditions)
+                    paypay_total += len(pres)
+                    print(f"[{key}] Yahoo!フリマ 抓到 {len(pres)} 件")
+                    new_count += handle_results(ctx, pkey, key, item, pres, seen, ev_cfg, pick_card, defaults, exclude, jpy_twd, PAYPAY_TAG)
+                except Exception as e:
+                    paypay_errors += 1
+                    print(f"[{key}] Yahoo!フリマ 抓取失敗: {e}")
 
-            merged = [r["id"] for r in results] + [i for i in seen.get(key, []) if i not in {r["id"] for r in results}]
-            seen[key] = merged[:MAX_SEEN_PER_ITEM]
             time.sleep(random.uniform(1, 2))
 
         seen[CURSOR_KEY] = [(start + done) % max(len(items), 1)]
         browser.close()
 
     # 全部品項都 0 筆，八成是被 Mercari 擋掉或頁面改版
-    if total_results == 0:
+    if "mercari" in sources and total_results == 0:
         notify("⚠️ Mercari 監控：這次所有品項都抓到 0 件，可能被擋或網頁改版，請檢查。")
+    # Yahoo!フリマ：每個品項都失敗（被擋或 API 改版）才提醒；單純 0 件是正常的（很多卡號在那邊沒人賣）
+    if "paypay" in sources and done and paypay_errors >= done:
+        notify("⚠️ Yahoo!フリマ（JDirectItems）監控：這次所有品項都抓取失敗，可能被擋或 API 改版，請檢查。")
 
     SEEN_PATH.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"完成：新通知 {new_count} 件")

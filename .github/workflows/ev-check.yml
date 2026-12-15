@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       url:
-        description: Mercari 商品網址
+        description: Mercari 或 Yahoo!フリマ（JDirectItems）商品網址
         required: true
       card:
         description: cards.yaml 卡種 key（空白 = 依標題自動挑）
