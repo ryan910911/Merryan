@@ -47,23 +47,68 @@ def notify(text: str) -> None:
         print("Telegram 發送失敗:", r.status_code, r.text)
 
 
-def notify_photo(png: bytes, caption: str) -> None:
+def _caption(caption: str) -> tuple[str, bool]:
+    """Telegram 圖片說明上限 1024 字：太長就截斷，回傳 (說明, 是否要另外補送全文)"""
+    return (caption, False) if len(caption) <= 1000 else (caption[:990] + "…", True)
+
+
+def notify_photo(img: bytes, caption: str, filename: str = "ev.png") -> None:
     """送圖片＋說明；說明超過 Telegram 上限（1024 字）時另外補送全文"""
     if not (TG_TOKEN and TG_CHAT):
         print("[DRY-RUN photo]", caption)
         return
-    short = caption if len(caption) <= 1000 else caption[:990] + "…"
+    short, more = _caption(caption)
+    mime = "image/png" if filename.endswith(".png") else "image/jpeg"
     r = requests.post(
         f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
         data={"chat_id": TG_CHAT, "caption": short},
-        files={"photo": ("ev.png", png, "image/png")},
+        files={"photo": (filename, img, mime)},
         timeout=30,
     )
     if not r.ok:
         print("Telegram 圖片發送失敗:", r.status_code, r.text)
         notify(caption)
-    elif short != caption:
+    elif more:
         notify(caption)
+
+
+def notify_alert(msg: str, cover: bytes | None, report: bytes | None) -> None:
+    """新上架通知：商品主圖（＋EV 報告圖）跟文字一起送，不用點進去看"""
+    if cover and report:
+        if not (TG_TOKEN and TG_CHAT):
+            print("[DRY-RUN cover+report]", msg)
+            return
+        short, more = _caption(msg)
+        media = [{"type": "photo", "media": "attach://cover", "caption": short},
+                 {"type": "photo", "media": "attach://report"}]
+        r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMediaGroup",
+                          data={"chat_id": TG_CHAT, "media": json.dumps(media)},
+                          files={"cover": ("cover.jpg", cover, "image/jpeg"),
+                                 "report": ("ev.png", report, "image/png")}, timeout=60)
+        if r.ok:
+            if more:
+                notify(msg)
+            return
+        print("Telegram 主圖＋報告發送失敗:", r.status_code, r.text)
+        notify_photo(report, msg)
+    elif report:
+        notify_photo(report, msg)
+    elif cover:
+        notify_photo(cover, msg, "cover.jpg")
+    else:
+        notify(msg)
+
+
+def cover_photo(r: dict) -> bytes | None:
+    """下載商品第一張照片（Mercari 原圖 _1.jpg；Yahoo!フリマ 用搜尋結果的縮圖）"""
+    from listing import download_photos
+
+    url = r.get("thumb") or (f"https://static.mercdn.net/item/detail/orig/photos/{r['id']}_1.jpg"
+                             if str(r.get("id", "")).startswith("m") else None)
+    if not url:
+        return None
+    got = download_photos([url], limit=1)
+    return got[0] if got else None
 
 
 def notify_album(images: list[bytes], caption: str = "") -> None:
@@ -268,10 +313,7 @@ def handle_results(ctx, key: str, name: str, item: dict, results: list[dict], se
                 if not worth and item.get("ev_notify", defaults.get("ev_notify")) == "worth_only":
                     print(f"[{name}] {r['id']} EV 不划算，略過通知")
                     continue
-            if png:
-                notify_photo(png, msg)
-            else:
-                notify(msg)
+            notify_alert(msg, cover_photo(r), png)
             notify_album(album, f"偵測到瑕疵的照片（紅圈＝白點／白邊，線框＝刮痕或疑似摺痕）\n{r['url']}")
             shown += 1
 

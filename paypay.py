@@ -62,6 +62,7 @@ def search(keyword: str, max_price: int | None = None, conditions: list[int] | N
             "auction": False,
             "open_time": it.get("openTime"),
             "source": "paypay",
+            "thumb": it.get("thumbnailImageUrl"),
         })
     return out
 
