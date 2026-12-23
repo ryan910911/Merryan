@@ -4393,6 +4393,16 @@ cards:
     prices: {10: "11200 USD", 9: "2375 USD"}   # PriceCharting 2026-10-25
     probability_set: default
 
+  psyduck-pokekyun-xy-p:
+    name: コダック XY-P（ポケキュンコレクション／ポケモンセンター ブースターパック 2016）
+    # 卡面只印 XY-P、沒有卡號 → 用關鍵字比對：要有コダック，且有ポケキュン或「XY-P 後面不接卡號」；排除 SM-P 286 等其他コダック
+    match: '^(?=.*コダック)(?=.*(?:ポケキュン|ﾎﾟｹｷｭﾝ|(?<!/)(?<!/\s)XY-?P(?!\s*[-#/]?\s*\d))).*'
+    sold_keyword: コダック ポケキュン
+    raw_price: "1690.71 USD"            # PriceCharting psyduck-pokekyun-pokemon-center-xy-p, ungraded, 2026-12-02
+    raw_price_played: "1690.71 USD"
+    prices: {10: "4080 USD", 9: "2472 USD", 8: "2247.5 USD"}   # PriceCharting 2026-12-02
+    probability_set: default
+
   munch-eevee-sm-p-287:
     name: イーブイ 287/SM-P（ムンク展）
     match: '^(?=.*イーブイ).*?(?:(?<!\d)0*287\s*/\s*SM-?P(?![A-Za-z])|(?<![A-Za-z])SM-?P\s*[-#]?\s*0*287(?!\d))'
