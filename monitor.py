@@ -34,17 +34,42 @@ TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 
-def notify(text: str) -> None:
+TG_TRIES = 3
+TG_DOWN = [False]  # 這一輪已確定連不上 Telegram：不再逐件重試，免得拖過 job 時間上限
+
+
+def tg_post(method: str, **kwargs) -> requests.Response | None:
+    """呼叫 Telegram；連線中斷或逾時會重試。連不上回傳 None，不丟例外（否則整輪掛掉、seen.json 也沒存到）"""
+    if TG_DOWN[0]:
+        return None
+    for i in range(TG_TRIES):
+        try:
+            return requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/{method}", **kwargs)
+        except requests.RequestException as e:
+            # 只印類型：例外訊息可能含有帶 token 的網址
+            print(f"Telegram 連線失敗（{method} 第 {i + 1}/{TG_TRIES} 次）: {type(e).__name__}")
+            if i + 1 < TG_TRIES:
+                time.sleep(2 * (i + 1))
+    TG_DOWN[0] = True
+    print("::warning::連不上 Telegram，這一輪不再發送；沒送出的商品下一輪再送")
+    return None
+
+
+# 以下 notify 系列回傳 False 代表連不上 Telegram、沒送出
+def notify(text: str) -> bool:
     if not (TG_TOKEN and TG_CHAT):
         print("[DRY-RUN]", text)
-        return
-    r = requests.post(
-        f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+        return True
+    r = tg_post(
+        "sendMessage",
         json={"chat_id": TG_CHAT, "text": text, "disable_web_page_preview": False},
         timeout=20,
     )
+    if r is None:
+        return False
     if not r.ok:
         print("Telegram 發送失敗:", r.status_code, r.text)
+    return True
 
 
 def _caption(caption: str) -> tuple[str, bool]:
@@ -52,51 +77,55 @@ def _caption(caption: str) -> tuple[str, bool]:
     return (caption, False) if len(caption) <= 1000 else (caption[:990] + "…", True)
 
 
-def notify_photo(img: bytes, caption: str, filename: str = "ev.png") -> None:
+def notify_photo(img: bytes, caption: str, filename: str = "ev.png") -> bool:
     """送圖片＋說明；說明超過 Telegram 上限（1024 字）時另外補送全文"""
     if not (TG_TOKEN and TG_CHAT):
         print("[DRY-RUN photo]", caption)
-        return
+        return True
     short, more = _caption(caption)
     mime = "image/png" if filename.endswith(".png") else "image/jpeg"
-    r = requests.post(
-        f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
+    r = tg_post(
+        "sendPhoto",
         data={"chat_id": TG_CHAT, "caption": short},
         files={"photo": (filename, img, mime)},
         timeout=30,
     )
+    if r is None:
+        return False
     if not r.ok:
         print("Telegram 圖片發送失敗:", r.status_code, r.text)
+        return notify(caption)
+    if more:
         notify(caption)
-    elif more:
-        notify(caption)
+    return True
 
 
-def notify_alert(msg: str, cover: bytes | None, report: bytes | None) -> None:
+def notify_alert(msg: str, cover: bytes | None, report: bytes | None) -> bool:
     """新上架通知：商品主圖（＋EV 報告圖）跟文字一起送，不用點進去看"""
     if cover and report:
         if not (TG_TOKEN and TG_CHAT):
             print("[DRY-RUN cover+report]", msg)
-            return
+            return True
         short, more = _caption(msg)
         media = [{"type": "photo", "media": "attach://cover", "caption": short},
                  {"type": "photo", "media": "attach://report"}]
-        r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMediaGroup",
-                          data={"chat_id": TG_CHAT, "media": json.dumps(media)},
-                          files={"cover": ("cover.jpg", cover, "image/jpeg"),
-                                 "report": ("ev.png", report, "image/png")}, timeout=60)
+        r = tg_post("sendMediaGroup",
+                    data={"chat_id": TG_CHAT, "media": json.dumps(media)},
+                    files={"cover": ("cover.jpg", cover, "image/jpeg"),
+                           "report": ("ev.png", report, "image/png")}, timeout=60)
+        if r is None:
+            return False
         if r.ok:
             if more:
                 notify(msg)
-            return
+            return True
         print("Telegram 主圖＋報告發送失敗:", r.status_code, r.text)
-        notify_photo(report, msg)
-    elif report:
-        notify_photo(report, msg)
-    elif cover:
-        notify_photo(cover, msg, "cover.jpg")
-    else:
-        notify(msg)
+        return notify_photo(report, msg)
+    if report:
+        return notify_photo(report, msg)
+    if cover:
+        return notify_photo(cover, msg, "cover.jpg")
+    return notify(msg)
 
 
 def cover_photo(r: dict) -> bytes | None:
@@ -120,16 +149,16 @@ def notify_album(images: list[bytes], caption: str = "") -> None:
         return
     images = images[:10]
     if len(images) == 1:
-        r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto",
-                          data={"chat_id": TG_CHAT, "caption": caption},
-                          files={"photo": ("p0.jpg", images[0], "image/jpeg")}, timeout=30)
+        r = tg_post("sendPhoto",
+                    data={"chat_id": TG_CHAT, "caption": caption},
+                    files={"photo": ("p0.jpg", images[0], "image/jpeg")}, timeout=30)
     else:
         media = [{"type": "photo", "media": f"attach://p{i}"} for i in range(len(images))]
         media[0]["caption"] = caption
-        r = requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMediaGroup",
-                          data={"chat_id": TG_CHAT, "media": json.dumps(media)},
-                          files={f"p{i}": (f"p{i}.jpg", b, "image/jpeg") for i, b in enumerate(images)}, timeout=60)
-    if not r.ok:
+        r = tg_post("sendMediaGroup",
+                    data={"chat_id": TG_CHAT, "media": json.dumps(media)},
+                    files={f"p{i}": (f"p{i}.jpg", b, "image/jpeg") for i, b in enumerate(images)}, timeout=60)
+    if r is not None and not r.ok:
         print("Telegram 相簿發送失敗:", r.status_code, r.text)
 
 
@@ -278,6 +307,7 @@ def handle_results(ctx, key: str, name: str, item: dict, results: list[dict], se
         PAYPAY_KNOWN.update(r["id"] for r in results)
     fresh = [r for r in results if r["id"] not in known]
     shown = 0
+    unsent: set[str] = set()  # 連不上 Telegram 沒送出的商品：不記進 seen，下一輪再送
     if not first_time:
         for r in fresh:
             if any(w in r["title"].lower() for w in exclude):
@@ -302,6 +332,9 @@ def handle_results(ctx, key: str, name: str, item: dict, results: list[dict], se
                 continue
             if is_pp and not card_key and not keyword_in_title(item["keyword"], r["title"]):
                 continue  # Yahoo!フリマ 語意搜尋帶進來、標題沒有關鍵字又對不到卡的雜訊
+            if TG_DOWN[0]:
+                unsent.add(r["id"])
+                continue
             if card_key and EV_COUNT[0] < MAX_EV_PER_RUN:
                 EV_COUNT[0] += 1
                 msg, worth, png, album = ev_message(ctx, ev_cfg, item, card_key, r, msg)
@@ -313,11 +346,16 @@ def handle_results(ctx, key: str, name: str, item: dict, results: list[dict], se
                 if not worth and item.get("ev_notify", defaults.get("ev_notify")) == "worth_only":
                     print(f"[{name}] {r['id']} EV 不划算，略過通知")
                     continue
-            notify_alert(msg, cover_photo(r), png)
+            if not notify_alert(msg, cover_photo(r), png):
+                unsent.add(r["id"])
+                continue
             notify_album(album, f"偵測到瑕疵的照片（紅圈＝白點／白邊，線框＝刮痕或疑似摺痕）\n{r['url']}")
             shown += 1
 
-    merged = [r["id"] for r in results] + [i for i in seen.get(key, []) if i not in {r["id"] for r in results}]
+    if is_pp:
+        PAYPAY_KNOWN.difference_update(unsent)
+    ids = [r["id"] for r in results if r["id"] not in unsent]
+    merged = ids + [i for i in seen.get(key, []) if i not in set(ids)]
     seen[key] = merged[:MAX_SEEN_PER_ITEM]
     return shown
 
